@@ -2,7 +2,13 @@ import { parseTree, type Node, type ParseError } from 'jsonc-parser';
 
 export const metadata = new Set(['id', 'model', 'role', 'type', 'object', 'tool_call_id', 'call_id', 'format', 'media_type', 'mime_type', 'response_id', 'previous_response_id', 'item_id', 'event_id', 'stream_id', 'file_id', 'container_id', 'encrypted_content', 'signature']);
 const schemaMaps = new Set(['properties', '$defs', 'definitions', 'patternProperties', 'dependentRequired', 'dependentSchemas']);
-const marker = /__P4P_[0-9a-f]{24}_[0-9]+__/g;
+const markerPrefix = '__P4P_';
+const referencePrefix = 'REF_';
+const markerPattern = `${markerPrefix}(?:${referencePrefix}[0-9]+|[0-9a-f]{24})_[0-9]+__`;
+const marker = new RegExp(markerPattern, 'g');
+const completeMarker = new RegExp(`^${markerPattern}$`);
+const partialReference = /^REF_[0-9]+(?:_[0-9]*_?)?$/;
+const partialLegacy = /^(?:[0-9a-f]{0,24}|[0-9a-f]{24}_[0-9]*_?)$/;
 type Mapping = Record<string, string>;
 interface Budget { remaining: number }
 export function restoreText(text: string, mapping: Mapping, limit = 64 * 1024 * 1024): string {
@@ -30,10 +36,13 @@ export function restoreTree(value: any, mapping: Mapping, parent = '', budget: B
   return value;
 }
 function splitTail(text: string): [string, string] {
-  const start = text.lastIndexOf('__P4P_');
-  if (start >= 0 && /^__P4P_[0-9a-f]{24}_[0-9]+__$/.test(text.slice(start))) return [text, ''];
-  if (start >= 0 && text.length - start <= 100 && /^__P4P_[0-9a-f]*(?:_[0-9]*_?)?$/.test(text.slice(start))) return [text.slice(0, start), text.slice(start)];
-  for (let size = 5; size > 0; size--) if (text.endsWith('__P4P_'.slice(0, size))) return [text.slice(0, -size), text.slice(-size)];
+  const start = text.lastIndexOf(markerPrefix);
+  if (start >= 0 && completeMarker.test(text.slice(start))) return [text, ''];
+  if (start >= 0 && text.length - start <= 100) {
+    const body = text.slice(start + markerPrefix.length);
+    if (referencePrefix.startsWith(body) || partialReference.test(body) || partialLegacy.test(body)) return [text.slice(0, start), text.slice(start)];
+  }
+  for (let size = markerPrefix.length - 1; size > 0; size--) if (text.endsWith(markerPrefix.slice(0, size))) return [text.slice(0, -size), text.slice(-size)];
   return [text, ''];
 }
 interface Token { node: Node; original: string; value: string }

@@ -15,12 +15,12 @@ for (const surface of ['panel', 'bundle']) {
     const original = '/Users/max/projects/app/src/main.ts';
     await page.getByLabel('Текст для проверки').fill(original);
     await page.getByRole('button', { name: 'Проверить', exact: true }).click();
-    await expect(page.getByLabel('После маскирования')).toHaveValue(/^__P4P_\w+__\/src\/main\.ts$/);
+    await expect(page.getByLabel('После маскирования')).toHaveValue(/^__P4P_REF_\d+_\d+__\/src\/main\.ts$/);
     await expect(page.getByLabel('После восстановления')).toHaveValue(original);
     await page.getByLabel('Способ маскирования путей').selectOption('components');
     await expect(page.getByLabel('После маскирования')).toHaveCount(0);
     await page.getByRole('button', { name: 'Проверить', exact: true }).click();
-    await expect(page.getByLabel('После маскирования')).toHaveValue(/^(?:\/__P4P_[0-9a-f]{24}_\d+__){6}\.ts$/);
+    await expect(page.getByLabel('После маскирования')).toHaveValue(/^(?:\/__P4P_REF_\d+_\d+__){6}\.ts$/);
     await expect(page.getByLabel('После восстановления')).toHaveValue(original);
     await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('Сохранено');

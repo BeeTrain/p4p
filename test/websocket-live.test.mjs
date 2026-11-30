@@ -25,7 +25,7 @@ test('installed OpenCode WebSocket: masked continuation, split tool arguments, l
       try {
         const payload = JSON.parse(String(message)); received.push(payload);
         if (JSON.stringify(payload.input).includes(secret)) failures.push('Исходное значение попало в запрос WebSocket.');
-        if (received.length === 1) marker = JSON.stringify(payload.input).match(/__P4P_[0-9a-f]{24}_\d+__/g)?.[0];
+        if (received.length === 1) marker = JSON.stringify(payload.input).match(/__P4P_REF_\d+_\d+__/)?.[0];
         if (!marker) failures.push('Не найдено обозначение в первом запросе.');
         let sequence = 0;
         const responseID = `resp-ws-${received.length}`;

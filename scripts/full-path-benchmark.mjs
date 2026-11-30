@@ -23,7 +23,8 @@ const settings = { ...original.settings, enabled: true, hosts: ['benchmark.inval
 const expected = await maskRequest(settings, payload);
 const firstMapping = Object.entries(expected.mapping)[0];
 const expectedWord = firstMapping?.[1] ?? 'benchmark-output';
-const originalMarkers = new Set(JSON.stringify(payload).match(/__P4P_[0-9a-f]{24}_[0-9]+__/g) ?? []);
+const markerPattern = /__P4P_(?:REF_[0-9]+|[0-9a-f]{24})_[0-9]+__/g;
+const originalMarkers = new Set(JSON.stringify(payload).match(markerPattern) ?? []);
 const folder = await mkdtemp(join(tmpdir(), 'p4p-full-path-'));
 const summary = items => {
   const sorted = [...items].sort((a, b) => a - b);
@@ -66,12 +67,13 @@ try {
             const afterSent = performance.now();
             if (result.statistics?.replacements !== expected.statistics.replacements) throw new Error('Статистика замен не совпала с эталоном.');
             const sentBody = await result.request.text();
-            const marker = firstMapping ? [...sentBody.matchAll(/__P4P_[0-9a-f]{24}_0__/g)].map(match => match[0]).find(value => !originalMarkers.has(value)) : 'benchmark-output';
+            const marker = firstMapping ? sentBody.match(markerPattern)?.find(value => !originalMarkers.has(value)) : 'benchmark-output';
             if (!marker) throw new Error('Не найден тестовый маркер исходящего запроса.');
             const padding = 'x'.repeat(format === 'json' ? 20000 : 12000);
             const wanted = (expectedWord + ' ').repeat(72) + padding;
             const json = JSON.stringify({ choices: [{ message: { role: 'assistant', content: (marker + ' ').repeat(72) + padding }, finish_reason: 'stop' }] });
-            const events = Array.from({ length: 144 }, (_, index) => 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: index % 2 ? marker.slice(16) + ' ' : marker.slice(0, 16) }, finish_reason: null }] }) + '\n\n').join('');
+            const split = Math.floor(marker.length / 2);
+            const events = Array.from({ length: 144 }, (_, index) => 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: index % 2 ? marker.slice(split) + ' ' : marker.slice(0, split) }, finish_reason: null }] }) + '\n\n').join('');
             const sse = events + 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: padding }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n';
             const wire = Buffer.from(format === 'json' ? json : sse);
             responseBytes = wire.length;

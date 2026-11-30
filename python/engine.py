@@ -3,14 +3,20 @@ import copy
 import json
 import re
 import sys
-import secrets
 from collections import OrderedDict
 from functools import lru_cache
+from itertools import count
 
 import diagnostic_fragments
 
 
-MARKER = re.compile(r'__P4P_[0-9a-f]{24}_[0-9]+__')
+MARKER_PREFIX = '__P4P_'
+REFERENCE_PREFIX = 'REF_'
+MARKER = re.compile(r'__P4P_(?:REF_[0-9]+|[0-9a-f]{24})_[0-9]+__')
+REFERENCE = re.compile(r'__P4P_REF_[0-9]+_[0-9]+__')
+PARTIAL_REFERENCE = re.compile(r'REF_[0-9]+(?:_[0-9]*_?)?')
+PARTIAL_LEGACY = re.compile(r'(?:[0-9a-f]{0,24}|[0-9a-f]{24}_[0-9]*_?)')
+CONTEXT_IDS = count(1)
 INPUT_FIELDS = {'messages', 'input', 'instructions', 'system', 'tools', 'tool_choice',
                 'prompt', 'response_format', 'text'}
 METADATA = {'id', 'model', 'role', 'type', 'object', 'tool_call_id', 'call_id',
@@ -163,14 +169,13 @@ class MatchCache:
 
 
 class Masker:
-    def __init__(self, settings, mapping=None, cache=None, scope=None):
+    def __init__(self, settings, mapping=None, cache=None, scope=None, context_id=None):
         self.settings_key = json.dumps(settings, sort_keys=True, separators=(',', ':'))
         settings, self.pattern, self.regex, self.paths = prepare(self.settings_key)
         self.enabled = settings['enabled']
         self.settings = settings
         self.cache = cache
         self.scope = scope
-        self.prefix = '__P4P_' + secrets.token_hex(12) + '_'
         self.mapping = dict(mapping or {})
         if len(self.mapping) > 10000 or any(not MARKER.fullmatch(key) or not isinstance(value, str)
                                             for key, value in self.mapping.items()):
@@ -178,13 +183,30 @@ class Masker:
         self.reverse = {value: key for key, value in self.mapping.items()}
         if self.mapping:
             self.prefix = re.sub(r'[0-9]+__$', '', next(iter(self.mapping)))
+        else:
+            context_id = context_id if context_id is not None else next(CONTEXT_IDS)
+            self.prefix = f'{MARKER_PREFIX}{REFERENCE_PREFIX}{context_id}_'
         self.next_index = max((int(re.search(r'_([0-9]+)__$', key).group(1))
                                for key in self.mapping if key.startswith(self.prefix)), default=-1) + 1
+        self.reserved = set()
         self.count = 0
         self.matched_words = 0
         self.matched_patterns = 0
         self.matched_paths = 0
         self.fragments = {'log': 0, 'stacktrace': 0}
+
+    def reserve_references(self, value):
+        if isinstance(value, str):
+            if self.prefix in value:
+                self.reserved.update(match.group() for match in REFERENCE.finditer(value)
+                                     if match.group().startswith(self.prefix))
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                self.reserve_references(key)
+                self.reserve_references(item)
+        elif isinstance(value, list):
+            for item in value:
+                self.reserve_references(item)
 
     def mask(self, text, tool_output=False):
         if not self.enabled:
@@ -235,6 +257,9 @@ class Masker:
             marker = self.reverse.get(original)
             if marker is None:
                 marker = self.prefix + str(self.next_index) + '__'
+                while marker in self.reserved:
+                    self.next_index += 1
+                    marker = self.prefix + str(self.next_index) + '__'
                 self.next_index += 1
                 self.mapping[marker] = original
                 self.reverse[original] = marker
@@ -262,13 +287,19 @@ class Masker:
     def request(self, payload):
         if not self.enabled or not isinstance(payload, dict):
             return payload
+        for key in INPUT_FIELDS & payload.keys():
+            self.reserve_references(payload[key])
         return {key: self.tree(value) if key in INPUT_FIELDS else value for key, value in payload.items()}
 
 
 
-def process(settings, value, mode, mapping=None, cache=None, scope=None):
-    masker = Masker(settings, mapping, cache, scope)
-    output = masker.mask(value) if mode == 'preview' else masker.request(value)
+def process(settings, value, mode, mapping=None, cache=None, scope=None, context_id=None):
+    masker = Masker(settings, mapping, cache, scope, context_id)
+    if mode == 'preview':
+        masker.reserve_references(value)
+        output = masker.mask(value)
+    else:
+        output = masker.request(value)
     result = {'value': output, 'statistics': masker.statistics(), 'mapping': masker.mapping}
     if mode == 'preview':
         result['restored'] = restore(output, masker.mapping) if masker.enabled else output
@@ -279,15 +310,16 @@ def process(settings, value, mode, mapping=None, cache=None, scope=None):
 
 
 def split_tail(text):
-    start = text.rfind('__P4P_')
+    start = text.rfind(MARKER_PREFIX)
     if start >= 0 and MARKER.fullmatch(text[start:]):
         return text, ''
-    if start >= 0 and len(text) - start <= 100 and re.fullmatch(r'__P4P_[0-9a-f]*(?:_[0-9]*_?)?', text[start:]):
-        return text[:start], text[start:]
-    prefix = '__P4P_'
-    for size in range(len(prefix) - 1, 0, -1):
-        if text.endswith(prefix[:size]):
-            return text[:-size], prefix[:size]
+    if start >= 0 and len(text) - start <= 100:
+        body = text[start + len(MARKER_PREFIX):]
+        if REFERENCE_PREFIX.startswith(body) or PARTIAL_REFERENCE.fullmatch(body) or PARTIAL_LEGACY.fullmatch(body):
+            return text[:start], text[start:]
+    for size in range(len(MARKER_PREFIX) - 1, 0, -1):
+        if text.endswith(MARKER_PREFIX[:size]):
+            return text[:-size], MARKER_PREFIX[:size]
     return text, ''
 
 
@@ -388,13 +420,13 @@ class EventDecoder:
 
 
 
-def execute(mode, request, cache=None, scope=None):
+def execute(mode, request, cache=None, scope=None, context_id=None):
     if mode == 'validate':
         return validate(request['settings'])
     if mode == 'restore':
         return restore_tree(request['value'], request['mapping'])
     if mode in ('request', 'preview'):
-        return process(request['settings'], request['value'], mode, request.get('mapping'), cache, scope)
+        return process(request['settings'], request['value'], mode, request.get('mapping'), cache, scope, context_id)
     if mode == 'forget' and cache is not None:
         cache.forget(scope)
         return None
@@ -413,7 +445,7 @@ def main():
                 raise ValueError('Превышен лимит сообщения движка.')
             request = json.loads(raw)
             try:
-                result = {'id': request['id'], 'value': execute(request['mode'], request['input'], cache, request.get('scope'))}
+                result = {'id': request['id'], 'value': execute(request['mode'], request['input'], cache, request.get('scope'), request['id'])}
             except Exception as error:
                 result = {'id': request['id'], 'error': str(error)}
             sys.stdout.write(json.dumps(result, ensure_ascii=False, separators=(',', ':')) + '\n')

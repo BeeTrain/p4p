@@ -33,6 +33,7 @@ test('HTTP preserves masked instruction prefixes and history across sequential a
     masked(transport, 'secret-3 auth secret-1')
   ]);
   assert(!first.value.instructions.includes('auth'));
+  assert.match(first.value.input, /^__P4P_REF_(\d+)_0__ __P4P_REF_\1_1__$/);
   assert.equal(second.value.instructions, first.value.instructions);
   assert.equal(third.value.instructions, first.value.instructions);
   assert(second.value.input.endsWith(first.value.input));

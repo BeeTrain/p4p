@@ -8,7 +8,8 @@ import { EnginePool, defaultSettings, maskRequest, restoreValue, restoreStream, 
 import { SSEDecoder } from '../dist/core/restore.js';
 import { ResponsesDecoder } from '../dist/core/ws-decoder.js';
 
-const marker = '__P4P_0123456789abcdef01234567_0__';
+const marker = '__P4P_REF_17_42__';
+const legacyMarker = '__P4P_0123456789abcdef01234567_0__';
 const seed = { [marker]: 'reserved' };
 const config = extra => ({ ...defaultSettings(), patterns: ['(?i)secret', 'user-\\d+', 'секрет🙂'], ...extra });
 const engineSettings = settings => ({ enabled: settings.enabled, words: [], patterns: settings.patterns, diagnostics: settings.diagnostics });
@@ -74,6 +75,21 @@ test('cached matches honor changing known markers instead of caching masked outp
   }
 });
 
+test('new reference allocation skips notation already present in another input field', async () => {
+  const settings = engineSettings(config());
+  const input = { instructions: 'secret', input: '__P4P_REF_1_0__' };
+  const result = await reference('request', { settings, value: input });
+  assert.deepEqual(result.value, { instructions: '__P4P_REF_1_1__', input: input.input });
+  assert.deepEqual(await restoreValue(result.value, result.mapping), input);
+});
+
+test('separate worker pools allocate different reference contexts', async t => {
+  const pools = [new EnginePool(1), new EnginePool(1)];
+  t.after(() => pools.forEach(pool => pool.dispose()));
+  const results = await Promise.all(pools.map(pool => maskRequest(config(), { input: 'secret' }, {}, pool)));
+  assert.notEqual(results[0].value.input, results[1].value.input);
+});
+
 test('Python matching cache obeys byte and entry bounds, evicts and clears scopes', async () => {
   const source = [
     'import sys',
@@ -131,39 +147,49 @@ test('a blocked Python worker does not block another worker and queue capacity i
   assert((await settled).every(result => result.status === 'rejected'));
 });
 
-test('idle Python workers stop and the pool starts again on demand', async t => {
+test('idle Python workers restart without changing existing references', async t => {
   const pool = new EnginePool(1, 20); t.after(() => pool.dispose());
-  await maskRequest(config(), { input: 'secret' }, {}, pool);
+  const first = await maskRequest(config(), { input: 'secret' }, {}, pool, 'same-scope');
   await delay(80);
-  await maskRequest(config(), { input: 'secret' }, {}, pool);
+  const next = await maskRequest(config(), { input: 'secret user-42' }, first.mapping, pool, 'same-scope');
+  assert.equal(next.value.input.split(' ')[0], first.value.input);
+  assert.equal(Object.keys(next.mapping).length, 2);
+  assert.equal(await restoreValue(next.value.input, next.mapping), 'secret user-42');
   assert.equal(pool.statistics.starts, 2);
 });
 
-test('SSE decoder matches Python for every marker split, Unicode, independent channels and terminal events', async () => {
-  const mapping = { [marker]: 'секрет🙂' };
+test('SSE decoder matches Python for every split of new and legacy markers', async () => {
+  const mapping = { [marker]: 'секрет🙂', [legacyMarker]: 'старое🙂' };
   let wire = ': heartbeat\r\n\r\n';
-  for (let split = 1; split < marker.length; split++) {
-    for (const part of [marker.slice(0, split), marker.slice(split)]) {
-      wire += 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: part, tool_calls: [{ index: 0, function: { arguments: part } }] }, finish_reason: null }] }) + '\r\n\r\n';
+  let joined = '';
+  for (const [alias, original] of Object.entries(mapping)) {
+    for (let split = 1; split < alias.length; split++) {
+      for (const part of [alias.slice(0, split), alias.slice(split)]) {
+        wire += 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: part, tool_calls: [{ index: 0, function: { arguments: part } }] }, finish_reason: null }] }) + '\r\n\r\n';
+      }
+      joined += original;
     }
   }
   wire += 'event: final\ndata: {"choices":[{"index":0,"delta":{"content":"🙂"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
   const expected = await reference('stream', null, JSON.stringify(mapping) + '\n' + wire);
   for (const step of [1, 7, 256, 65536]) {
     const actual = await new Response(restoreStream(stream(wire, step), mapping)).text();
-    assert.deepEqual(frames(actual), frames(expected));
+    const parsed = frames(actual);
+    assert.deepEqual(parsed, frames(expected));
+    assert.equal(parsed.map(event => event.choices?.[0].delta.content ?? '').join(''), joined + '🙂');
+    assert.equal(parsed.map(event => event.choices?.[0].delta.tool_calls?.[0].function.arguments ?? '').join(''), joined);
   }
 });
 
 test('SSE rewriting preserves numeric lexemes, event metadata, unknown markers and untouched raw frames', async () => {
   const untouched = ': ping\r\nevent: custom\r\ndata: { "sequence": 9007199254740993, "text": "unchanged" }\r\n\r\n';
   const changed = 'id: event-1\nevent: delta\ndata: {"sequence":9007199254740993,"decimal":1.2300,"negative":-0,"text":"' + marker + '"}\n\n';
-  const wire = untouched + changed + 'data: {"text":"__P4P_ffffffffffffffffffffffff_9__"}\n\ndata: [DONE]\n\n';
+  const wire = untouched + changed + 'data: {"text":"__P4P_REF_999_9__"}\n\ndata: [DONE]\n\n';
   const actual = await new Response(restoreStream(stream(wire, 3), { [marker]: 'secret' })).text();
   assert(actual.startsWith(untouched));
   assert(actual.includes('"sequence":9007199254740993,"decimal":1.2300,"negative":-0,"text":"secret"'));
   assert(actual.includes('id: event-1\nevent: delta\n'));
-  assert(actual.includes('__P4P_ffffffffffffffffffffffff_9__'));
+  assert(actual.includes('__P4P_REF_999_9__'));
 });
 
 test('SSE isolates lanes, flushes truncated markers at EOF and forwards complete events immediately', () => {

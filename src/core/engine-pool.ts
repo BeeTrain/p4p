@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const script = fileURLToPath(new URL('../../python/engine.py', import.meta.url));
 const limit = 64 * 1024 * 1024;
 const children = new Set<ChildProcessWithoutNullStreams>();
+let sequence = 0;
 export const python = () => process.env.P4P_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 process.once('exit', () => { for (const child of children) child.kill(); });
 
@@ -36,7 +37,6 @@ function references(child: ChildProcessWithoutNullStreams, active: boolean): voi
 export class EnginePool {
   private slots: Slot[];
   private closed = false;
-  private sequence = 0;
   private queuedBytes = 0;
   private queued = 0;
   private starts = 0;
@@ -49,7 +49,7 @@ export class EnginePool {
   }
   run(mode: string, input: unknown, timeout = 5000, scope?: string): Promise<any> {
     if (this.closed) return Promise.reject(new Error('p4p: движок маскирования остановлен.'));
-    const id = ++this.sequence;
+    const id = ++sequence;
     let data: string;
     try { data = JSON.stringify({ id, mode, input, scope }) + '\n'; }
     catch { return Promise.reject(new Error('Не удалось сериализовать запрос движка.')); }

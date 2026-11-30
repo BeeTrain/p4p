@@ -28,7 +28,7 @@ test('host scope: exact, wildcard, port, IPv6, URL normalization and credentials
   for (const invalid of ['https://user:pass@example.com', '*.127.0.0.1', 'localhost/path', 'http://example.com:0', 'file:///tmp/a']) assert.throws(() => normalizeHost(invalid));
 });
 
-test('word/regex overlap, case, Unicode and local-only random mappings', async () => {
+test('word/regex overlap, case, Unicode and local-only reference mappings', async () => {
   const input = 'SECRET user-42 секрет';
   const config = settings({ patterns: ['(?i)secret', 'user-\\d+', 'секрет', 'SECR'] });
   const result = await preview(config, input);
@@ -36,6 +36,7 @@ test('word/regex overlap, case, Unicode and local-only random mappings', async (
   assert.equal(result.restored, input);
   assert(!result.value.includes('SECRET'));
   assert(!result.value.includes(Buffer.from('SECRET').toString('hex')));
+  assert(result.value.split(' ').every(marker => /^__P4P_REF_\d+_\d+__$/.test(marker)));
   assert.equal(await restoreValue(result.value, result.mapping), input);
   assert.equal(await restoreValue(result.value, {}), result.value);
   const again = await preview(config, input);

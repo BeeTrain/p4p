@@ -22,7 +22,7 @@ test('installed OpenCode: request masking, streamed tool arguments, local tool e
       const chunks = []; for await (const chunk of req) chunks.push(chunk);
       const payload = JSON.parse(Buffer.concat(chunks).toString()); received.push(payload);
       const userText = payload.messages.filter(message => message.role === 'user').map(message => JSON.stringify(message.content)).join('\n');
-      const marker = userText.match(/__P4P_[0-9a-f]{24}_\d+__/g)?.[0];
+      const marker = userText.match(/__P4P_REF_\d+_\d+__/)?.[0];
       if (!marker || userText.includes(secret)) failures.push('Пользовательский текст не замаскирован.');
       const choices = [];
       if (received.length === 1) {
@@ -77,7 +77,7 @@ test('installed OpenCode: request masking, streamed tool arguments, local tool e
   assert.equal(code, 0, stdout + stderr);
   assert.deepEqual(failures, [], stdout + stderr);
   assert.equal(received.length, 2, stdout + stderr);
-  const markers = received.map(payload => JSON.stringify(payload.messages.filter(message => message.role === 'user')).match(/__P4P_[0-9a-f]{24}_\d+__/g)?.[0]);
+  const markers = received.map(payload => JSON.stringify(payload.messages.filter(message => message.role === 'user')).match(/__P4P_REF_\d+_\d+__/)?.[0]);
   assert.equal(markers[0], markers[1], 'Одинаковые значения одной HTTP-сессии должны сохранять маркеры.');
   assert.equal(await readFile(report, 'utf8'), secret);
   const events = stdout.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));

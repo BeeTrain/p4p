@@ -19,7 +19,9 @@ const payload = row ? row.request ?? row : {
 const saved = values.config || row ? (await new SettingsStore(values.config).read()).settings : { ...defaultSettings(), patterns: ['(?i)secret', 'user-\\d+', ...Array.from({ length: 12 }, (_, i) => `fixture-unmatched-${i}`)] };
 const settings = { ...saved, enabled: true, patterns: [...saved.patterns, ...(values['probe-pattern'] ? [values['probe-pattern']] : [])] };
 const wireSettings = { enabled: true, words: [], patterns: settings.patterns, diagnostics: settings.diagnostics };
-const seed = { __P4P_0123456789abcdef01234567_0__: 'benchmark reserved value' };
+const seed = values['reference-engine']
+  ? { __P4P_0123456789abcdef01234567_0__: 'benchmark reserved value' }
+  : { __P4P_REF_17_0__: 'benchmark reserved value' };
 const referenceScript = resolve(values['reference-engine'] ?? 'python/engine.py');
 async function reference(mode, input, wire) {
   const child = spawn(python(), ['-B', referenceScript, mode], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -75,7 +77,8 @@ try {
   const response = { choices: [{ message: { role: 'assistant', content: (marker + ' ').repeat(145) + 'x'.repeat(20000) } }] };
   const jsonInput = { value: response, mapping: result.mapping };
   check(await restoreValue(response, result.mapping), await reference('restore', jsonInput), 'JSON-восстановление отличается от эталона.');
-  const sse = Buffer.from(Array.from({ length: 144 }, (_, index) => 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: index % 2 ? marker.slice(16) : marker.slice(0, 16) }, finish_reason: null }] }) + '\n\n').join('') + 'data: [DONE]\n\n');
+  const split = Math.floor(marker.length / 2);
+  const sse = Buffer.from(Array.from({ length: 144 }, (_, index) => 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: index % 2 ? marker.slice(split) : marker.slice(0, split) }, finish_reason: null }] }) + '\n\n').join('') + 'data: [DONE]\n\n');
   const decode = () => new Response(restoreStream(bufferStream(sse), result.mapping)).text();
   check(frames(await decode()), frames(await reference('stream', null, JSON.stringify(result.mapping) + '\n' + sse.toString())), 'SSE-восстановление отличается от эталона.');
   const restoration = {

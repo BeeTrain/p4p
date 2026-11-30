@@ -35,6 +35,7 @@ test('WebSocket restores every possible marker split, Unicode and independent de
   const { transport } = await fixture(t, { patterns: ['секрет🙂'] });
   const event = frame(create('секрет🙂')); await transport.send(event);
   const text = JSON.parse(event.frame).input[0].content;
+  assert.match(text, /^__P4P_REF_\d+_0__$/);
   for (let split = 1; split < text.length; split++) {
     receive(transport, { type: 'response.created', response: { id: `resp-${split}` } });
     for (const family of ['response.output_text', 'response.reasoning_summary_text', 'response.function_call_arguments']) {
