@@ -280,7 +280,7 @@ class Masker:
         if isinstance(value, dict):
             tool_output = tool_output or value.get('role') == 'tool' or value.get('type') == 'function_call_output'
             return {(self.mask(key) if parent in SCHEMA_MAPS else key):
-                    item if parent not in SCHEMA_MAPS and (key in METADATA or key in ('url', 'data')) else self.tree(item, key, tool_output)
+                    item if parent not in SCHEMA_MAPS and (key in METADATA or key in ('url', 'data', 'image_url', 'file_data', 'file_url')) else self.tree(item, key, tool_output)
                     for key, item in value.items()}
         return value
 

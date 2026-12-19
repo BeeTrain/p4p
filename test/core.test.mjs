@@ -52,6 +52,24 @@ test('JSON protocols preserve IDs, model, image URLs; schemas and tool names rou
   assert.deepEqual(await restoreValue(result.value, result.mapping), input);
 });
 
+test('Responses API keeps image and file payloads unmasked', async () => {
+  const image = 'data:image/png;base64,iVBORw0KGgoSECRETAAAA';
+  const file = 'data:application/pdf;base64,JVBERi0xSecretAAAA';
+  const input = { model: 'gpt', input: [
+    { role: 'user', content: [{ type: 'input_text', text: 'secret user-42' }, { type: 'input_image', image_url: image, detail: 'auto' }, { type: 'input_file', file_data: file }, { type: 'input_file', file_url: 'https://example.test/secret.pdf' }] },
+    { type: 'function_call_output', call_id: 'call_1', output: [{ type: 'input_text', text: 'secret' }, { type: 'input_image', image_url: image }] },
+  ] };
+  const result = await maskRequest(settings(), input);
+  const [message, output] = result.value.input;
+  assert.equal(message.content[1].image_url, image);
+  assert.equal(message.content[2].file_data, file);
+  assert.equal(message.content[3].file_url, input.input[0].content[3].file_url);
+  assert.equal(output.output[1].image_url, image);
+  assert(!message.content[0].text.includes('secret'));
+  assert(!output.output[0].text.includes('secret'));
+  assert.deepEqual(await restoreValue(result.value, result.mapping), input);
+});
+
 test('log and stacktrace switches exempt detected spans, marked and heuristics', async () => {
   const config = settings();
   config.diagnostics.logs = false;
