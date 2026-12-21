@@ -272,15 +272,23 @@ class Masker:
         return {'enabled': self.enabled, 'replacements': self.count, 'word_matches': self.matched_words,
                 'regex_matches': self.matched_patterns, 'path_matches': self.matched_paths, 'fragments': self.fragments}
 
-    def tree(self, value, parent='', tool_output=False):
+    def tree(self, value, parent, tool_output=False, responses_input=False):
         if isinstance(value, str):
             return self.mask(value, tool_output)
         if isinstance(value, list):
-            return [self.tree(item, parent, tool_output) for item in value]
+            return [self.tree(item, parent, tool_output, responses_input) for item in value]
         if isinstance(value, dict):
-            tool_output = tool_output or value.get('role') == 'tool' or value.get('type') == 'function_call_output'
+            kind = value.get('type')
+            tool_output = tool_output or value.get('role') == 'tool' or kind == 'function_call_output'
+            media_fields = ()
+            if responses_input and parent in ('content', 'output'):
+                if kind == 'input_image':
+                    media_fields = ('image_url',)
+                elif kind == 'input_file':
+                    media_fields = ('file_data', 'file_url')
             return {(self.mask(key) if parent in SCHEMA_MAPS else key):
-                    item if parent not in SCHEMA_MAPS and (key in METADATA or key in ('url', 'data', 'image_url', 'file_data', 'file_url')) else self.tree(item, key, tool_output)
+                    item if parent not in SCHEMA_MAPS and (key in METADATA or key in ('url', 'data') or key in media_fields)
+                    else self.tree(item, key, tool_output, responses_input and parent == 'input' and key in ('content', 'output'))
                     for key, item in value.items()}
         return value
 
@@ -289,7 +297,8 @@ class Masker:
             return payload
         for key in INPUT_FIELDS & payload.keys():
             self.reserve_references(payload[key])
-        return {key: self.tree(value) if key in INPUT_FIELDS else value for key, value in payload.items()}
+        return {key: self.tree(value, key, responses_input=key == 'input') if key in INPUT_FIELDS else value
+                for key, value in payload.items()}
 
 
 
