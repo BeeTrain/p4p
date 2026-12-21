@@ -4,18 +4,18 @@
 
 В комплекте: серверный плагин, команды `p4p`, страница **Settings → p4p**, боковая панель, кнопки над вводом сообщения и команда `/p4p` в OpenCode Desktop. Настройки общие, изменения действуют со следующего запроса без перезапуска.
 
-Текущая версия исходников — **1.5.0**. Изменения описаны в [истории выпусков](CHANGELOG.md).
+Текущая версия исходников — **1.5.1**. Изменения описаны в [истории выпусков](CHANGELOG.md).
 
 ## Требования и установка
 
 - Node.js 22+, Python 3.9+ (`python3`; в Windows `python` или переменная `P4P_PYTHON`).
 - OpenCode CLI / Desktop 2.2.5–2.2.6. Проверено на этих версиях. GUI API OpenCode экспериментальный, совместимость с другими версиями требует проверки.
 
-Готовый пакет версии **1.5.0** опубликован в [GitHub Releases](https://github.com/BeeTrain/p4p/releases/tag/v1.5.0). Он содержит собранные серверную и GUI-части и скрипты проверки кеша и производительности; компиляция на машине пользователя не нужна.
+Готовый пакет версии **1.5.1** опубликован в [GitHub Releases](https://github.com/BeeTrain/p4p/releases/tag/v1.5.1). Он содержит собранные серверную и GUI-части и скрипты проверки кеша и производительности; компиляция на машине пользователя не нужна.
 
 ```sh
-curl -fL -o p4p-1.5.0.tgz https://github.com/BeeTrain/p4p/releases/download/v1.5.0/p4p-1.5.0.tgz
-npm install --global ./p4p-1.5.0.tgz
+curl -fL -o p4p-1.5.1.tgz https://github.com/BeeTrain/p4p/releases/download/v1.5.1/p4p-1.5.1.tgz
+npm install --global ./p4p-1.5.1.tgz
 p4p init
 p4p install --opencode-config /путь/к/opencode.jsonc
 ```
@@ -57,7 +57,7 @@ node ./dist/cli.js install --opencode-config /путь/к/opencode.jsonc
 
 ```sh
 npm pack
-npm install --global ./p4p-1.5.0.tgz
+npm install --global ./p4p-1.5.1.tgz
 p4p help
 ```
 
