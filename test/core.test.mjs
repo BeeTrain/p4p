@@ -52,6 +52,48 @@ test('JSON protocols preserve IDs, model, image URLs; schemas and tool names rou
   assert.deepEqual(await restoreValue(result.value, result.mapping), input);
 });
 
+test('Responses API keeps image and file payloads unmasked', async () => {
+  const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRysAAAAASUVORK5CYII=';
+  const file = 'data:application/pdf;base64,JVBERi0xLjQK';
+  const fileUrl = 'https://example.test/secret.pdf';
+  const input = { model: 'gpt', input: [
+    { role: 'user', content: [
+      { type: 'input_text', text: 'secret user-42' },
+      { type: 'input_image', image_url: image, detail: 'auto' },
+      { type: 'input_file', file_data: file, filename: 'secret.pdf' },
+      { type: 'input_file', file_url: fileUrl },
+    ] },
+    { type: 'function_call_output', call_id: 'call_1', output: [
+      { type: 'input_text', text: 'secret' },
+      { type: 'input_image', image_url: image },
+      { type: 'input_file', file_data: file, filename: 'secret.pdf' },
+    ] },
+  ] };
+  const result = await maskRequest(settings({ patterns: ['(?i)secret', 'user-\\d+', 'iVBOR', 'JVBER'] }), input);
+  const [message, output] = result.value.input;
+  assert.equal(message.content[1].image_url, image);
+  assert.equal(message.content[2].file_data, file);
+  assert.equal(message.content[3].file_url, fileUrl);
+  assert.equal(output.output[1].image_url, image);
+  assert.equal(output.output[2].file_data, file);
+  assert(!message.content[2].filename.includes('secret'));
+  assert(!message.content[0].text.includes('secret'));
+  assert(!output.output[0].text.includes('secret'));
+  assert.deepEqual(await restoreValue(result.value, result.mapping), input);
+});
+
+test('media field names in schema values do not exempt their contents from masking', async () => {
+  const example = { content: [
+    { type: 'input_image', image_url: 'secret image' },
+    { type: 'input_file', file_data: 'secret data', file_url: 'secret URL' },
+  ] };
+  const input = { tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', const: example } }] };
+  const result = await maskRequest(settings(), input);
+  assert(!JSON.stringify(result.value.tools[0].parameters.const).includes('secret'));
+  assert.equal(result.statistics.replacements, 3);
+  assert.deepEqual(await restoreValue(result.value, result.mapping), input);
+});
+
 test('log and stacktrace switches exempt detected spans, marked and heuristics', async () => {
   const config = settings();
   config.diagnostics.logs = false;
