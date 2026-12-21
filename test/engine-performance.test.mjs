@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { EnginePool, defaultSettings, maskRequest, restoreValue, restoreStream, python } from '../dist/core/index.js';
 import { SSEDecoder } from '../dist/core/restore.js';
 import { ResponsesDecoder } from '../dist/core/ws-decoder.js';
@@ -109,6 +112,62 @@ test('Python matching cache obeys byte and entry bounds, evicts and clears scope
   const child = spawn(python(), ['-B', '-c', source], { stdio: ['ignore', 'pipe', 'pipe'] });
   let error = ''; child.stderr.on('data', chunk => error += chunk);
   const [code] = await once(child, 'close'); assert.equal(code, 0, error);
+});
+
+test('Python preserves Unicode and reports validation errors when stdio defaults to CP1251', async t => {
+  const inheritedEncoding = process.env.PYTHONIOENCODING;
+  process.env.PYTHONIOENCODING = 'cp1251';
+  t.after(() => {
+    if (inheritedEncoding === undefined) delete process.env.PYTHONIOENCODING;
+    else process.env.PYTHONIOENCODING = inheritedEncoding;
+  });
+  const pool = new EnginePool(1);
+  t.after(() => pool.dispose());
+  const settings = engineSettings(config());
+  const cyrillic = 'тест — secret';
+  const first = await pool.run('preview', { settings, value: cyrillic });
+  assert.equal(first.restored, cyrillic);
+  assert.match(first.value, /^тест — __P4P_REF_\d+_\d+__$/);
+  await assert.rejects(pool.run('validate', { settings: { ...settings, patterns: ['['] } }), /Регулярное выражение 1/);
+
+  const mixed = { settings, value: 'тест ✅ → 日本語 � secret' };
+  const pooled = await pool.run('preview', mixed);
+  const direct = await reference('preview', mixed);
+  for (const result of [pooled, direct]) {
+    assert.equal(result.restored, mixed.value);
+    assert.match(result.value, /^тест ✅ → 日本語 � __P4P_REF_\d+_\d+__$/);
+    assert.equal(result.statistics.replacements, 1);
+  }
+  assert.equal(pool.statistics.starts, 1);
+});
+
+test('worker rejects malformed UTF-8 and preserves a valid replacement character after restart', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'p4p-worker-encoding-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const coreFolder = join(folder, 'dist', 'core');
+  const pythonFolder = join(folder, 'python');
+  await mkdir(coreFolder, { recursive: true });
+  await mkdir(pythonFolder);
+  const poolModule = join(coreFolder, 'engine-pool.mjs');
+  await copyFile(new URL('../dist/core/engine-pool.js', import.meta.url), poolModule);
+  await writeFile(join(pythonFolder, 'engine.py'), String.raw`import json
+import sys
+
+for line in sys.stdin.buffer:
+    request = json.loads(line)
+    prefix = ('{"id":%d,"value":"' % request['id']).encode('ascii')
+    value = b'\xf2' if request['mode'] == 'invalid' else b'\xef\xbf\xbd'
+    sys.stdout.buffer.write(prefix + value + b'"}\n')
+    sys.stdout.buffer.flush()
+`);
+  const { EnginePool: FixturePool } = await import(pathToFileURL(poolModule).href);
+  const pool = new FixturePool(1);
+  t.after(() => pool.dispose());
+  const invalid = pool.run('invalid', {});
+  const valid = pool.run('valid', {});
+  await assert.rejects(invalid, /вернул некорректный результат/);
+  assert.equal(await valid, '�');
+  assert.equal(pool.statistics.starts, 2);
 });
 
 test('worker timeout rejects only the active operation, restarts and preserves queued work', async t => {

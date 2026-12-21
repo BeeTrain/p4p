@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../../python/engine.py', import.meta.url));
 const limit = 64 * 1024 * 1024;
+const outputDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const children = new Set<ChildProcessWithoutNullStreams>();
 let sequence = 0;
 export const python = () => process.env.P4P_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -97,7 +98,7 @@ export class EnginePool {
       const job = slot.active;
       try {
         if (!job) throw new Error();
-        const result = JSON.parse(output.toString('utf8'));
+        const result = JSON.parse(outputDecoder.decode(output));
         if (result.id !== job.id || (!Object.hasOwn(result, 'value') && typeof result.error !== 'string')) throw new Error();
         clearTimeout(job.timer);
         slot.active = undefined;

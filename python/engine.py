@@ -443,6 +443,8 @@ def execute(mode, request, cache=None, scope=None, context_id=None):
 
 
 def main():
+    sys.stdin.reconfigure(encoding='utf-8')
+    sys.stdout.reconfigure(encoding='utf-8')
     mode = sys.argv[1] if len(sys.argv) > 1 else ''
     if mode == 'worker':
         cache = MatchCache()
