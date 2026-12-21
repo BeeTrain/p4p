@@ -1,6 +1,6 @@
 {
   "name": "p4p",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Обратимое маскирование запросов моделей для OpenCode",
   "type": "module",
   "license": "UNLICENSED",
